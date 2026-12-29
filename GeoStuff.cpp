@@ -490,3 +490,129 @@ std::shared_ptr<GreatCircleGenerator> GreatArcFactory::make(
     throw std::runtime_error("Unrecognised projection!");
   return NULL;
 }
+
+
+
+// """
+// Polygons in longitude and latitude can't wrap around the globe, so files cut
+// them at the antimeridian, and close Antarctica with a line to the South Pole
+// and back. GSHHG cuts Antarctica along the prime meridian, too. Such edges run
+// across land or water and must not be treated as coast.
+// :param  a  Start of the edge, in radians
+// :param  b  End of the edge, in radians
+// :return True if the edge is a cut in the map rather than a piece of coast
+// """
+bool IsMapSeam(const Point2D &a, const Point2D &b){
+  const double eps = 1e-6/RAD_TO_DEG;
+
+  const auto at_pole         = [&](const Point2D &p){ return std::abs(p.y)>M_PI/2-eps; };
+  const auto at_antimeridian = [&](const Point2D &p){ return std::abs(std::remainder(p.x-M_PI,2*M_PI))<eps; };
+
+  if(at_pole(a) || at_pole(b)) //No coast reaches a pole
+    return true;
+  if(at_antimeridian(a) && at_antimeridian(b))
+    return true;
+  //Points on opposite meridians: the great circle between them crosses a pole
+  return std::abs(std::remainder(a.x-b.x-M_PI,2*M_PI))<eps;
+}
+
+TEST_CASE("IsMapSeam"){
+  const auto seam = [](double alon, double alat, double blon, double blat){
+    return IsMapSeam(Point2D(alon,alat).toRadians(), Point2D(blon,blat).toRadians());
+  };
+  CHECK( seam( 180,-84.3563,  180,-90     )); //GSHHG L6 at the antimeridian
+  CHECK( seam( 180,-79,       180,-80     )); //OpenStreetMap at the antimeridian
+  CHECK( seam( 179,-90,       178,-90     )); //OpenStreetMap along the pole
+  CHECK( seam(   0,-69.5863,    0,-90     )); //GSHHG L5 at the prime meridian
+  CHECK( seam( 180,-77.8725,    0,-69.5863)); //GSHHG L5 straight over the pole
+  CHECK( seam(-180, 65.0338, -180, 68.9938)); //Chukotka
+  CHECK( seam(-180, 65.0338,  180, 68.9938));
+  CHECK(!seam( 180, 65.0338,  179.9, 65.04)); //Coast that ends at the antimeridian
+  CHECK(!seam( 179.999,-16.17,-179.999,-16.17)); //Coast that crosses it
+  CHECK(!seam(   0, 51,         0, 52     )); //Only the poles matter on other meridians
+}
+
+
+
+// """
+// Interpolate a coastline so that no two neighbouring points are far apart
+// :param  line      Points of a ring or an open line, in radians. A ring's last
+//                   point must repeat its first, as it does in shapefiles; the
+//                   ends of an open line are not joined.
+// :param  gcgt      The type of great circle generator to interpolate with
+// :param  max_dist  Maximum distance between neighbouring points in kilometres
+// :return Points along the coast, without those on map seams
+// """
+std::vector<Point2D> InterpolateCoastline(
+  const std::vector<Point2D> &line,
+  const GreatCircleGeneratorType gcgt,
+  const double max_dist
+){
+  std::vector<Point2D> ret;
+  bool have_start = false; //Is the start of the current edge already in `ret`?
+  for(unsigned int i=0;i+1<line.size();i++){
+    const auto &a = line[i];
+    const auto &b = line[i+1];
+    if(IsMapSeam(a,b)){
+      have_start = false;
+      continue;
+    }
+    if(!have_start)
+      ret.push_back(a);
+    //Do a quick flat-earth projection check to see if the edge is longer than
+    //the allowed length. Since the distances are short this should be safe.
+    if(GeoDistanceFlatEarth(a,b)>max_dist){
+      const auto gcg = GreatArcFactory::make(gcgt,a,b,max_dist);
+      for(unsigned int j=1;j<gcg->size();j++)
+        ret.push_back((*gcg)(j));
+    }
+    ret.push_back(b);
+    have_start = true;
+  }
+  return ret;
+}
+
+TEST_CASE("InterpolateCoastline"){
+  const auto gcgt = GreatCircleGeneratorType::SIMPLE_SPHERICAL;
+  const auto make = [](std::vector<Point2D> pts){
+    for(auto &p: pts)
+      p.toRadians();
+    return pts;
+  };
+
+  SUBCASE("Points are close together and reach both ends"){
+    const auto line = make({{10,-70},{11,-70},{11,-71}});
+    const auto pts  = InterpolateCoastline(line,gcgt,0.5);
+    CHECK(pts.size()>290); //About 38+111km of coast
+    CHECK(pts.front().x==line.front().x);
+    CHECK(pts.back().y==line.back().y);
+    for(unsigned int i=1;i<pts.size();i++)
+      CHECK(GeoDistanceHaversine(pts[i-1],pts[i])<=0.5+1e-6);
+  }
+
+  SUBCASE("The ends of an open line are not joined"){
+    //Three sides of a box: nothing may lie on the missing side at 10E
+    const auto pts = InterpolateCoastline(make({{10,-70},{20,-70},{20,-80},{10,-80}}),gcgt,0.5);
+    for(const auto &p: pts)
+      CHECK_FALSE((p.x*RAD_TO_DEG<10.1 && p.y*RAD_TO_DEG<-71 && p.y*RAD_TO_DEG>-79));
+  }
+
+  SUBCASE("Seams are left out"){
+    //A continent cut at the antimeridian and closed through the South Pole
+    const auto pts = InterpolateCoastline(
+      make({{-180,-78},{-90,-75},{0,-70},{90,-68},{180,-78},{180,-90},{-180,-90},{-180,-78}}),gcgt,0.5);
+    double south = 0;
+    for(const auto &p: pts)
+      south = std::min(south,p.y*RAD_TO_DEG);
+    CHECK(south>-84); //The arcs bulge poleward, but none comes near the pole
+    CHECK(pts.front().x==doctest::Approx(-M_PI));
+    CHECK(pts.back().x==doctest::Approx(M_PI));
+  }
+
+  SUBCASE("Coast after a seam keeps its first point"){
+    const auto line = make({{180,-90},{180,-78},{179.999,-78}});
+    const auto pts  = InterpolateCoastline(line,gcgt,0.5);
+    REQUIRE(pts.size()==2);
+    CHECK(pts.front().y==line[1].y);
+  }
+}

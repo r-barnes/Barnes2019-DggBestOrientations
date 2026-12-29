@@ -4460,10 +4460,12 @@ namespace detail
 
     struct FatalConditionHandler
     {
+        //SIGSTKSZ is not a constant in glibc 2.34 and later
+        static const size_t     ALT_STACK_SIZE = 65536;
         static bool             isSet;
         static struct sigaction oldSigActions[sizeof(signalDefs) / sizeof(SignalDefs)];
         static stack_t          oldSigStack;
-        static char             altStackMem[SIGSTKSZ];
+        static char             altStackMem[ALT_STACK_SIZE];
 
         static void handleSignal(int sig) {
             std::string name = "<unknown signal>";
@@ -4483,7 +4485,7 @@ namespace detail
             isSet = true;
             stack_t sigStack;
             sigStack.ss_sp    = altStackMem;
-            sigStack.ss_size  = SIGSTKSZ;
+            sigStack.ss_size  = ALT_STACK_SIZE;
             sigStack.ss_flags = 0;
             sigaltstack(&sigStack, &oldSigStack);
             struct sigaction sa = {0};
@@ -4513,7 +4515,7 @@ namespace detail
     struct sigaction FatalConditionHandler::oldSigActions[sizeof(signalDefs) / sizeof(SignalDefs)] =
             {};
     stack_t FatalConditionHandler::oldSigStack           = {};
-    char    FatalConditionHandler::altStackMem[SIGSTKSZ] = {};
+    char    FatalConditionHandler::altStackMem[ALT_STACK_SIZE] = {};
 
 #endif // DOCTEST_PLATFORM_WINDOWS
 #endif // DOCTEST_CONFIG_POSIX_SIGNALS || DOCTEST_CONFIG_WINDOWS_SEH

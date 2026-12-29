@@ -27,7 +27,8 @@ class OrientationWithStats : public Orientation {
   double              mindist       = std::numeric_limits<double>::infinity();  ///< Minimum distance of any vertex to a coast
   double              maxdist       = -std::numeric_limits<double>::infinity(); ///< Maximum distance of any vertex to a coast
   double              avgdist       = 0;                                        ///< Average distance of all vertices from coast
-  int                 edge_overlaps = 0;                                        ///< Number of sample points along the polyhedron's edges which overlap a coast
+  int                 edge_overlaps = 0;                                        ///< Number of sample points along the polyhedron's edges which overlap land. This is a count, not a length.
+  double              edge_land_km  = 0;                                        ///< Length of the polyhedron's edges which overlaps land (km)
 
   OrientationWithStats() = default;
   OrientationWithStats(const Point2D &pole0, const double theta0);

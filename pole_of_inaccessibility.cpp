@@ -137,38 +137,12 @@ PointCloud ReadPointCloudFromShapefile(std::string filename, std::string layer, 
   for(auto &p: landmass_wgs84)
     p.toRadians();
 
-  const auto poly_fill_point = [&](const Point2D &a, const Point2D &b){
-    std::vector<Point2D> ret;
-    // Do a quick flat-earth projection check to see if the edge is longer
-    // than the allowed length. Since the distances are short this should
-    // be safe.
-    const auto quickdist = GeoDistanceFlatEarth(a,b);
-    if(quickdist>interp_dist){
-      const auto gcg = GreatArcFactory::make(great_circle_generator, a, b, interp_dist);
-      for(unsigned int i=0;i<gcg->size();i++)
-        ret.push_back((*gcg)(i));
-    }
-    ret.push_back(b);
-    return ret;
-  };
-
-  const auto poly_filler = [&](const std::vector<Point2D> &poly){
-    std::vector<Point2D> ret;
-    for(unsigned int i=0;i<poly.size()-1;i++){
-      auto pfp = poly_fill_point(poly[i],poly[i+1]);
-      ret.insert(ret.end(),pfp.begin(),pfp.end());
-    }
-    auto pfp = poly_fill_point(poly.back(),poly.front());
-    ret.insert(ret.end(),pfp.begin(),pfp.end());
-    return ret;
-  };
-
   std::cerr<<"Ensuring polygon edges are not too long..."<<std::endl;
   std::vector<Point2D> wgs84_ll_flat;
   #pragma omp declare reduction (merge : std::vector<Point2D> : omp_out.insert(omp_out.end(), omp_in.begin(), omp_in.end()))
-  #pragma omp parallel for default(none) schedule(static) shared(landmass_wgs84,poly_filler) reduction(merge: wgs84_ll_flat)
+  #pragma omp parallel for default(none) schedule(static) shared(landmass_wgs84,great_circle_generator,interp_dist) reduction(merge: wgs84_ll_flat)
   for(unsigned int pi=0;pi<landmass_wgs84.size();pi++){
-    const auto filled_poly = poly_filler(landmass_wgs84[pi].exterior);
+    const auto filled_poly = InterpolateCoastline(landmass_wgs84[pi].exterior,great_circle_generator,interp_dist);
     wgs84_ll_flat.insert(wgs84_ll_flat.end(),filled_poly.begin(),filled_poly.end());
   }
 
@@ -471,6 +445,7 @@ void PrintPoints(
 
   for(unsigned int i=0;i<annulus.size();i++){
     auto cp = Trans3DtoLL(wgs84pc.pts.at(annulus.at(i).first));
+    const auto dist = GeoDistance(pt.pt,cp); //Must precede conversion to degrees
     cp.toDegrees();
     fout_circ<<poi_num<<","
              <<i      <<","
@@ -478,7 +453,7 @@ void PrintPoints(
              <<chosen_projection<<","
              <<std::fixed<<std::setprecision(10)<<cp.x<<","
              <<std::fixed<<std::setprecision(10)<<cp.y<<","
-             <<std::fixed<<std::setprecision(10)<<GeoDistance(pt.pt,cp)
+             <<std::fixed<<std::setprecision(10)<<dist
              <<"\n";
     // geom<<std::fixed<<std::setprecision(10)<<cp.x<<" ";
     // geom<<std::fixed<<std::setprecision(10)<<cp.y<<",";
