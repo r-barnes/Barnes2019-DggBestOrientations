@@ -68,6 +68,26 @@ orientation search.
 
 
 
+Output
+------
+
+`dgfinder.exe optimize` writes one row per orientation to a `-rot.csv` file:
+
+ * `mindist`, `maxdist`, `avgdist`: distance from the polyhedron's vertices to the
+   coast in kilometres, negative for vertices on land. `avgdist` is the mean over
+   the polyhedron's vertices.
+ * `edge_overlaps`: how many points sampled along the edges, about 20 km apart,
+   are on land. This is a count, not a length.
+ * `edge_land_km`: the length of edge over land in kilometres which that count
+   represents.
+
+In Table 2 of the paper the averages are sums divided by 12 whatever the
+polyhedron, so multiply those of the tetrahedron by 3, the octahedron by 2, and
+the dodecahedron by 0.6. Its edge lengths are `edge_overlaps` counts rather than
+kilometres.
+
+
+
 Converting the ADD data
 =======================
 

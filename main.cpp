@@ -66,7 +66,7 @@ const double Rearth = 6371; //km
 const double DEG_TO_RAD = M_PI/180.0;
 const double RAD_TO_DEG = 180.0/M_PI;
 const double MAX_COAST_INTERPOINT_DIST = 0.5; //km
-const double EDGE_OVERLAPS_SAMPLE_DIST = 20; //km
+const double EDGE_OVERLAPS_SAMPLE_DIST = 20; //km - `edge_overlaps` counts samples this far apart: it is not a length
 
 const double COARSE_THETA_MIN  = 0;
 
@@ -424,6 +424,42 @@ unsigned int OrientationEdgeOverlaps(const SolidXY &sxy, const IndexedShapefile 
 
 
 
+//Convert a count from `OrientationEdgeOverlaps` to the length, in kilometres,
+//of the polyhedron's edges which lies over land. A polyhedron's edges all have
+//the same length, so each has the same number of samples and each sample stands
+//for the same length of edge.
+double EdgeOverlapsToKm(const SolidXY &sxy, const unsigned int edge_overlaps){
+  const auto neighbors = sxy.neighbors();
+  if(neighbors.size()==0)
+    return 0;
+  const auto &a  = sxy.v.at(neighbors.at(0));
+  const auto &b  = sxy.v.at(neighbors.at(1));
+  const auto gcg = GreatArcFactory::make(great_circle_generator,a,b,EDGE_OVERLAPS_SAMPLE_DIST);
+  const auto samples_per_edge = gcg->size()+1; //Both ends are sampled
+  return edge_overlaps*GeoDistanceHaversine(a,b)/samples_per_edge;
+}
+
+TEST_CASE("EdgeOverlapsToKm"){
+  SetupForProjection("ellipsoidal");
+  const auto check = [](const std::string &polyhedron, const int edges, const double edge_deg){
+    SetupForPolyhedron(polyhedron);
+    const auto sxy = Solidifier(Orientation(Point2D(-93,45).toRadians(),0.3));
+    REQUIRE(sxy.neighbors().size()==2u*edges);
+    const double edge_km = Rearth*edge_deg*DEG_TO_RAD;
+    const int    samples = std::floor(edge_km/EDGE_OVERLAPS_SAMPLE_DIST)+2;
+    //If every sample is on land, then so is every edge
+    CHECK(EdgeOverlapsToKm(sxy,edges*samples)==doctest::Approx(edges*edge_km).epsilon(1e-4));
+    CHECK(EdgeOverlapsToKm(sxy,0)==0);
+  };
+  check("regular_icosahedron",  30,  63.434949);
+  check("regular_dodecahedron", 30,  41.810315);
+  check("regular_tetrahedron",   6, 109.471221);
+  check("regular_octahedron",   12,  90       );
+  check("cuboctahedron",        24,  60       );
+}
+
+
+
 //Generate distance statistic for an orientation
 OrientationWithStats OrientationStats(
   const Orientation      &o,
@@ -447,9 +483,12 @@ OrientationWithStats OrientationStats(
     ows.maxdist = std::max(ows.maxdist,dist);
     ows.avgdist += dist;
   }
+  ows.avgdist /= sxy.v.size();
 
-  if(do_edge)
+  if(do_edge){
     ows.edge_overlaps = OrientationEdgeOverlaps(sxy, landmass);
+    ows.edge_land_km  = EdgeOverlapsToKm(sxy, ows.edge_overlaps);
+  }
 
   return ows;
 }
@@ -618,7 +657,8 @@ std::ostream& PrintPOI(std::ostream& fout, const OSCollection &osc, const int i,
         <<"mindist"       <<","
         <<"maxdist"       <<","
         <<"avgdist"       <<","
-        <<"edge_overlaps"
+        <<"edge_overlaps" <<","
+        <<"edge_land_km"
         <<"\n";
   } else {
     fout<<i<<","
@@ -629,8 +669,9 @@ std::ostream& PrintPOI(std::ostream& fout, const OSCollection &osc, const int i,
         <<(osc[i].theta*RAD_TO_DEG)  <<","
         <<osc[i].mindist             <<","
         <<osc[i].maxdist             <<","
-        <<(osc[i].avgdist/12)        <<","
-        <<osc[i].edge_overlaps
+        <<osc[i].avgdist             <<","
+        <<osc[i].edge_overlaps       <<","
+        <<osc[i].edge_land_km
         <<"\n";
   }
   return fout;
