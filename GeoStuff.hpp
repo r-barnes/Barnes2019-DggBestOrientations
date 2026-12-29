@@ -99,6 +99,20 @@ class GreatArcFactory {
 
 
 
+///True if the edge from `a` to `b` (in radians) is where a map was cut rather
+///than a piece of coast
+bool IsMapSeam(const Point2D &a, const Point2D &b);
+
+///The coast along `line` (in radians) as points no more than `max_dist`
+///kilometres apart, leaving out map seams
+std::vector<Point2D> InterpolateCoastline(
+  const std::vector<Point2D> &line,
+  const GreatCircleGeneratorType gcgt,
+  const double max_dist
+);
+
+
+
 typedef std::function<Point3D(const Point2D&)> TransLLto3D_t;
 typedef std::function<Point2D(const Point3D&)> Trans3DtoLL_t;
 
