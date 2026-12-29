@@ -445,6 +445,7 @@ void PrintPoints(
 
   for(unsigned int i=0;i<annulus.size();i++){
     auto cp = Trans3DtoLL(wgs84pc.pts.at(annulus.at(i).first));
+    const auto dist = GeoDistance(pt.pt,cp); //Must precede conversion to degrees
     cp.toDegrees();
     fout_circ<<poi_num<<","
              <<i      <<","
@@ -452,7 +453,7 @@ void PrintPoints(
              <<chosen_projection<<","
              <<std::fixed<<std::setprecision(10)<<cp.x<<","
              <<std::fixed<<std::setprecision(10)<<cp.y<<","
-             <<std::fixed<<std::setprecision(10)<<GeoDistance(pt.pt,cp)
+             <<std::fixed<<std::setprecision(10)<<dist
              <<"\n";
     // geom<<std::fixed<<std::setprecision(10)<<cp.x<<" ";
     // geom<<std::fixed<<std::setprecision(10)<<cp.y<<",";
