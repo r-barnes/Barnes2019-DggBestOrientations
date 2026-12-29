@@ -161,6 +161,8 @@ SolidXYZ& SolidXYZ::rotate(const Rotator &r) {
 
 //Rotates a solid so that the highest non-polar vertex is positioned at zero
 //degrees
+//The vertices nearest the pole tie for highest, so this is only well defined for
+//solids which look the same whichever of them is chosen
 void ThetaRotateSolidToZero(SolidXY &sxy){
   //Make vector containing indices of `sxy.v`
   std::vector<int> sorted_i(sxy.v.size(),0);
@@ -338,7 +340,12 @@ SolidXY OrientationToCuboctahedron(const Orientation &o){
     Rotator r(sxyz.v[0],Point3D(0,0,1));
     sxyz.rotate(r);
     auto sxy = sxyz.toLatLon();
-    ThetaRotateSolidToZero(sxy);
+    //The neighbours of a cuboctahedron's vertex form a rectangle, not a square,
+    //so the solid differs according to which of them is at zero degrees. They
+    //all have the same latitude, so `ThetaRotateSolidToZero` would choose
+    //between them by rounding error, which varies by compiler. This is the one
+    //which was used for the published orientations.
+    sxy.rotateTheta(-sxy.v.at(5).x);
     v = sxy.v;
   }
 
@@ -547,6 +554,22 @@ TEST_CASE("Shape metrics"){
     SUBCASE("regulartetrahedron")  {CHECK(zero_finder(regulartetrahedron)  == true );}
     SUBCASE("regularoctahedron")   {CHECK(zero_finder(regularoctahedron)   == true );}
     SUBCASE("cuboctahedron")       {CHECK(zero_finder(cuboctahedron)       == true );}
+  }
+}
+
+TEST_CASE("Cuboctahedron matches the published orientations"){
+  //Vertices of the published orientation with the greatest average distance
+  const auto sxy = OrientationToCuboctahedron(Orientation(Point2D(138.8750,38.9689).toRadians(),10.6348*DEG_TO_RAD));
+  const std::vector<Point2D> published = {{
+    { 138.8750, 38.9689},{  53.2159, 46.9879},{  91.7483, -2.5923},
+    {-177.9849, -5.8723},{-138.7343, 42.3865},{ 134.1497,-50.9357}
+  }};
+  for(auto p: published){
+    p.toRadians();
+    double nearest = std::numeric_limits<double>::infinity();
+    for(const auto &v: sxy.v)
+      nearest = std::min(nearest,GeoDistanceHaversine(p,v));
+    CHECK(nearest<0.1); //km
   }
 }
 
